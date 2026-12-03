@@ -296,8 +296,11 @@ public struct CoachContext: Equatable, Sendable {
 
         var day: [String] = []
         if let yesterday {
-            if let calories = yesterday.activeCalories {
+            if let calories = yesterday.bestActiveCalories {
                 day.append("\(Int(calories.rounded())) active calories")
+            }
+            if let minutes = yesterday.exerciseMinutes, minutes > 0 {
+                day.append("\(Int(minutes.rounded())) exercise minutes (Apple)")
             }
             if let minutes = yesterday.workoutMinutes, minutes > 0 {
                 day.append("\(Int(minutes.rounded())) min of workouts")

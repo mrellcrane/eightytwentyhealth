@@ -58,7 +58,7 @@ struct SettingsView: View {
             } header: {
                 Text("Units")
             } footer: {
-                Text("Your weight gives the runs and walks you record their calories in Apple Health.")
+                Text("Your weight gives the runs and walks you record their calories in Apple Health. A new weigh-in in Apple Health updates it.")
             }
 
             barsSection
@@ -157,7 +157,7 @@ struct SettingsView: View {
         } header: {
             Text("Apple Health")
         } footer: {
-            Text("Reads steps, workouts, VO2 max, mindful minutes and moods you log in the Health app. Writes your check-ins, meditations and runs, so Apple Health holds a second copy."
+            Text("Reads steps, workouts, exercise minutes, active calories, weight, VO2 max, mindful minutes and moods you log in the Health app. Writes your check-ins, meditations and runs, so Apple Health holds a second copy."
                 + (model.healthAsked == true ? " To change what 80/20 can read or write: Health app > your profile picture > Apps > 80/20." : ""))
         }
         .task { await model.refreshHealthStatus() }

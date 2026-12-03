@@ -31,6 +31,12 @@ public struct SensorDay: Codable, Equatable, Sendable {
     public var vo2Max: Double?
     public var workoutMinutes: Double?
     public var externalMindfulMinutes: Double?
+    /// Apple's active calories (watch and phone), all day.
+    public var healthKitActiveCalories: Double?
+    /// Apple's exercise minutes: the green ring.
+    public var exerciseMinutes: Double?
+    /// The day's last weigh-in in Apple Health.
+    public var weightKilograms: Double?
 
     public init(day: DayKey) {
         self.day = day
@@ -48,6 +54,10 @@ public struct SensorDay: Codable, Equatable, Sendable {
     }
 
     public var sleepHours: Double? { sleepSeconds.map { $0 / 3600 } }
+
+    /// Apple's figure when there is one (the watch sees the heart rate of every workout),
+    /// else Oura's.
+    public var bestActiveCalories: Double? { healthKitActiveCalories ?? activeCalories }
 }
 
 /// What the user told us about one day.

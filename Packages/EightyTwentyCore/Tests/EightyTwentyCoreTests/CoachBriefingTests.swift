@@ -72,6 +72,27 @@ final class CoachBriefingTests: XCTestCase {
         XCTAssertEqual(WorkoutSummary.distinct([oura, later, watch]), [watch, later])
     }
 
+    func testPromptCarriesAppleActivityAndWeight() {
+        var snap = snapshot(plan: nil)
+        var day = snap.sensors[today]!
+        day.exerciseMinutes = 41.6
+        day.activeCalories = 380
+        day.healthKitActiveCalories = 512
+        day.weightKilograms = 85
+        snap.sensors[today] = day
+        var earlier = SensorDay(day: today.adding(days: -30))
+        earlier.weightKilograms = 86.5
+        snap.sensors[earlier.day] = earlier
+
+        let prompt = CoachBriefing.systemPrompt(snap)
+        XCTAssertTrue(prompt.contains("exercise 42 min, active 512 cal, weight 187.4 lb"), "Apple's calories win over Oura's")
+        XCTAssertTrue(prompt.contains("## Weight (Apple Health)\nLatest: 187.4 lb on 2026-10-16; 190.7 lb on 2026-09-16 (-3.3 lb). 2 weigh-ins in the last 90 days."))
+    }
+
+    func testNoWeightNoWeightSection() {
+        XCTAssertFalse(CoachBriefing.systemPrompt(snapshot(plan: nil)).contains("## Weight"))
+    }
+
     func testLinksRoundTrip() {
         for link in CoachLink.allCases {
             XCTAssertEqual(CoachLink(url: link.url), link)

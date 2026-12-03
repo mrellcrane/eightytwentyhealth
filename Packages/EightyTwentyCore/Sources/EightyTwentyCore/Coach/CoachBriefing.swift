@@ -139,6 +139,7 @@ public enum CoachBriefing {
 
         out.append(contentsOf: running(s, today: today))
         out.append(contentsOf: workouts(s, today: today))
+        if let weight = weight(s, today: today) { out.append(weight) }
 
         let gym = s.strengthDays.filter { $0 > today.adding(days: -28) && $0 <= today }.sorted(by: >)
         let gymLine = gym.isEmpty ? "None logged." : gym.map(\.rawValue).joined(separator: ", ")
@@ -180,6 +181,9 @@ public enum CoachBriefing {
             if let v = sensor.averageHRV { parts.append("HRV \(Int(v.rounded())) ms") }
             if let v = sensor.lowestHeartRate { parts.append("lowest HR \(Int(v.rounded()))") }
             if let v = sensor.steps { parts.append("steps \(Int(v.rounded()))") }
+            if let v = sensor.exerciseMinutes, v > 0 { parts.append("exercise \(Int(v.rounded())) min") }
+            if let v = sensor.bestActiveCalories { parts.append("active \(Int(v.rounded())) cal") }
+            if let v = sensor.weightKilograms { parts.append(String(format: "weight %.1f lb", v / poundsToKilograms)) }
             if let v = sensor.stressHighMinutes { parts.append("stressed \(Int(v.rounded())) min") }
         }
         if let report = s.reports[day], let mood = report.averageValence {
@@ -272,6 +276,25 @@ public enum CoachBriefing {
         format.dateFormat = "yyyy-MM-dd (EEE) h:mm a"
         out.append(contentsOf: recent.map { "\(format.string(from: $0.start)): \($0.line())" })
         return out
+    }
+
+    static let poundsToKilograms = 0.45359237
+
+    /// The latest weigh-in and how it compares with about a month before, so the coach
+    /// sees the trend without reading every day.
+    private static func weight(_ s: Snapshot, today: DayKey) -> String? {
+        let weighIns = s.sensors.values
+            .compactMap { day in day.weightKilograms.map { (day: day.day, kg: $0) } }
+            .filter { $0.day > today.adding(days: -90) && $0.day <= today }
+            .sorted { $0.day < $1.day }
+        guard let latest = weighIns.last else { return nil }
+        func lb(_ kg: Double) -> String { String(format: "%.1f lb", kg / poundsToKilograms) }
+        var line = "## Weight (Apple Health)\nLatest: \(lb(latest.kg)) on \(latest.day.rawValue)"
+        if let before = weighIns.last(where: { $0.day <= latest.day.adding(days: -28) }) {
+            let change = (latest.kg - before.kg) / poundsToKilograms
+            line += String(format: "; %@ on %@ (%@%.1f lb)", lb(before.kg), before.day.rawValue, change >= 0 ? "+" : "", change)
+        }
+        return line + ". \(weighIns.count) weigh-ins in the last 90 days."
     }
 
     private static func patternLine(_ p: PersonalPattern) -> String {

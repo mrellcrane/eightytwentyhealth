@@ -23,6 +23,10 @@ struct HealthKitDailyExtras {
     var vo2Max: [DayKey: Double] = [:]
     var mindfulMinutes: [DayKey: Double] = [:]
     var workoutMinutes: [DayKey: Double] = [:]
+    var activeCalories: [DayKey: Double] = [:]
+    var exerciseMinutes: [DayKey: Double] = [:]
+    /// The day's last weigh-in.
+    var weightKilograms: [DayKey: Double] = [:]
 }
 
 /// Reads from and writes to Apple Health.
@@ -44,6 +48,9 @@ final class HealthKitService {
             HKObjectType.workoutType(),
             HKQuantityType(.distanceWalkingRunning),
             HKSampleType.stateOfMindType(),
+            HKQuantityType(.activeEnergyBurned),
+            HKQuantityType(.appleExerciseTime),
+            HKQuantityType(.bodyMass),
         ]
     }
 
@@ -84,8 +91,14 @@ final class HealthKitService {
         guard isAvailable else { return HealthKitDailyExtras() }
         var extras = HealthKitDailyExtras()
         // Each metric is best-effort: a denied permission just leaves that metric empty.
-        extras.steps = (try? await dailySteps(from: start, to: end)) ?? [:]
-        extras.vo2Max = (try? await dailyVO2Max(from: start, to: end)) ?? [:]
+        extras.steps = (try? await dailySum(.stepCount, unit: .count(), from: start, to: end)) ?? [:]
+        // Our own recordings count here: the statistics query keeps a watch and this app
+        // from adding up on the same run.
+        extras.activeCalories = (try? await dailySum(.activeEnergyBurned, unit: .kilocalorie(), from: start, to: end,
+                                                     includeOwn: true)) ?? [:]
+        extras.exerciseMinutes = (try? await dailySum(.appleExerciseTime, unit: .minute(), from: start, to: end)) ?? [:]
+        extras.vo2Max = (try? await dailyLatest(.vo2Max, unit: HKUnit(from: "ml/kg*min"), from: start, to: end)) ?? [:]
+        extras.weightKilograms = (try? await dailyLatest(.bodyMass, unit: .gramUnit(with: .kilo), from: start, to: end)) ?? [:]
         extras.mindfulMinutes = (try? await dailyDurationMinutes(of: HKCategoryType(.mindfulSession), from: start, to: end)) ?? [:]
         extras.workoutMinutes = (try? await dailyDurationMinutes(of: HKObjectType.workoutType(), from: start, to: end)) ?? [:]
         return extras
@@ -159,9 +172,11 @@ final class HealthKitService {
         }
     }
 
-    private func dailySteps(from start: Date, to end: Date) async throws -> [DayKey: Double] {
-        let type = HKQuantityType(.stepCount)
-        let sources = try await independentSources(for: type)
+    /// A per-day total: steps, calories, exercise minutes.
+    private func dailySum(_ identifier: HKQuantityTypeIdentifier, unit: HKUnit, from start: Date, to end: Date,
+                          includeOwn: Bool = false) async throws -> [DayKey: Double] {
+        let type = HKQuantityType(identifier)
+        let sources = try await independentSources(for: type, includeOwn: includeOwn)
         guard !sources.isEmpty else { return [:] }
         let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
             HKQuery.predicateForSamples(withStart: start, end: end),
@@ -186,7 +201,7 @@ final class HealthKitService {
                 }
                 var result: [DayKey: Double] = [:]
                 collection?.enumerateStatistics(from: start, to: end) { statistics, _ in
-                    if let sum = statistics.sumQuantity()?.doubleValue(for: .count()) {
+                    if let sum = statistics.sumQuantity()?.doubleValue(for: unit) {
                         result[DayKey(date: statistics.startDate, calendar: calendar)] = sum
                     }
                 }
@@ -196,11 +211,12 @@ final class HealthKitService {
         }
     }
 
-    private func dailyVO2Max(from start: Date, to end: Date) async throws -> [DayKey: Double] {
-        let type = HKQuantityType(.vo2Max)
+    /// The day's last reading: VO2 max, weight.
+    private func dailyLatest(_ identifier: HKQuantityTypeIdentifier, unit: HKUnit, from start: Date,
+                             to end: Date) async throws -> [DayKey: Double] {
+        let type = HKQuantityType(identifier)
         let sources = try await independentSources(for: type)
         guard !sources.isEmpty else { return [:] }
-        let unit = HKUnit(from: "ml/kg*min")
         var result: [DayKey: Double] = [:]
         // Sorted oldest first, so the latest reading of a day wins.
         for case let sample as HKQuantitySample in try await samples(of: type, from: start, to: end, sources: sources) {
@@ -219,7 +235,7 @@ final class HealthKitService {
         return result
     }
 
-    private func independentSources(for type: HKSampleType) async throws -> Set<HKSource> {
+    private func independentSources(for type: HKSampleType, includeOwn: Bool = false) async throws -> Set<HKSource> {
         let own = HKSource.default().bundleIdentifier
         let all: Set<HKSource> = try await withCheckedThrowingContinuation { continuation in
             let query = HKSourceQuery(sampleType: type, samplePredicate: nil) { _, sources, error in
@@ -232,7 +248,7 @@ final class HealthKitService {
             store.execute(query)
         }
         return all.filter { source in
-            !source.bundleIdentifier.lowercased().contains("ouraring") && source.bundleIdentifier != own
+            !source.bundleIdentifier.lowercased().contains("ouraring") && (includeOwn || source.bundleIdentifier != own)
         }
     }
 

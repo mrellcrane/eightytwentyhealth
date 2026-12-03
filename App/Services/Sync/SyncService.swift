@@ -33,6 +33,11 @@ final class SyncService {
         set { UserDefaults.standard.set(newValue, forKey: Self.backfillKey) }
     }
 
+    /// Bumped when sync starts reading something new from Apple Health, so one sync
+    /// fills it in for the whole history instead of only the last few days.
+    private static let healthFieldsVersion = 1
+    private static let healthFieldsKey = "healthFieldsVersion"
+
     private let oura: OuraAccount
     private let healthKit: HealthKitService
 
@@ -89,25 +94,40 @@ final class SyncService {
         }
 
         // 2. Apple Health extras, merged onto the same days
-        let extras = await healthKit.dailyExtras(from: startDate, to: endDate)
-        let existing = repository.sensorDays(since: start)
+        let healthCurrent = UserDefaults.standard.integer(forKey: Self.healthFieldsKey) >= Self.healthFieldsVersion
+        let healthStart = healthCurrent ? start : today.adding(days: -max(days, Self.initialHistoryDays))
+        let extras = await healthKit.dailyExtras(from: healthStart.startDate(), to: endDate)
+        let existing = repository.sensorDays(since: healthStart)
         let touched = Set(sensors.keys)
             .union(extras.steps.keys).union(extras.vo2Max.keys)
             .union(extras.mindfulMinutes.keys).union(extras.workoutMinutes.keys)
+            .union(extras.activeCalories.keys).union(extras.exerciseMinutes.keys).union(extras.weightKilograms.keys)
         for day in touched {
             // Start from fresh Oura data if we got it, else keep what's cached.
             var sensor = sensors[day] ?? existing[day] ?? SensorDay(day: day)
             sensor.healthKitSteps = extras.steps[day]
             if let vo2 = extras.vo2Max[day] { sensor.vo2Max = vo2 } // Watch beats ring estimate
             sensor.externalMindfulMinutes = extras.mindfulMinutes[day]
+            sensor.healthKitActiveCalories = extras.activeCalories[day]
+            sensor.exerciseMinutes = extras.exerciseMinutes[day]
+            sensor.weightKilograms = extras.weightKilograms[day]
             if let minutes = extras.workoutMinutes[day] {
                 sensor.workoutMinutes = max(sensor.workoutMinutes ?? 0, minutes)
             }
             sensors[day] = sensor
         }
 
+        if let latest = extras.weightKilograms.max(by: { $0.key < $1.key }) {
+            Units.adoptHealthWeight(latest.value, on: latest.key)
+        }
+
         do {
             try repository.upsert(sensors)
+            // Only once you've seen the permission sheet for the new types, or the backfill
+            // would run before access and never again.
+            if !healthCurrent, await healthKit.hasAskedForAuthorization() {
+                UserDefaults.standard.set(Self.healthFieldsVersion, forKey: Self.healthFieldsKey)
+            }
         } catch {
             saved = false
             errors.append("Saving: \(error.localizedDescription)")

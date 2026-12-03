@@ -1,4 +1,5 @@
 import Foundation
+import EightyTwentyCore
 
 /// UserDefaults keys for `@AppStorage`, in one place.
 enum PrefKey {
@@ -63,6 +64,8 @@ enum PrefKey {
     static let readAloudVoiceName = "readAloudVoiceName"
     /// Your weight in kg (0 = not set), for the calories in runs and walks you record.
     static let weightKilograms = "weightKilograms"
+    /// The day of the last Apple Health weigh-in copied into `weightKilograms`.
+    static let healthWeightDay = "healthWeightDay"
 
     /// Registered at launch so `@AppStorage` defaults and direct UserDefaults reads agree.
     static let defaults: [String: Any] = [
@@ -112,6 +115,17 @@ enum Units {
     static var bodyKilograms: Double? {
         let kilograms = UserDefaults.standard.double(forKey: PrefKey.weightKilograms)
         return kilograms > 0 ? kilograms : nil
+    }
+
+    /// A newer weigh-in in Apple Health replaces the weight in Settings. One you type in
+    /// yourself stays until the next weigh-in.
+    static func adoptHealthWeight(_ kilograms: Double, on day: DayKey) {
+        let defaults = UserDefaults.standard
+        guard day >= DayKey(date: .now).adding(days: -30) else { return }
+        if let last = DayKey(defaults.string(forKey: PrefKey.healthWeightDay) ?? ""), day <= last { return }
+        defaults.set(kilograms, forKey: PrefKey.weightKilograms)
+        defaults.set(day.rawValue, forKey: PrefKey.healthWeightDay)
+        Log.health.info("Weight updated from an Apple Health weigh-in")
     }
 }
 

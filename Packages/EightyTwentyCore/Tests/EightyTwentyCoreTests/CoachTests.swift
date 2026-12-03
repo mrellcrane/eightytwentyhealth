@@ -669,6 +669,17 @@ final class CoachContextTests: XCTestCase {
         XCTAssertFalse(text.contains("Yoga"))
     }
 
+    func testYesterdayCarriesExerciseMinutesAndAppleCalories() {
+        var yesterday = SensorDay(day: DayKey(year: 2026, month: 10, day: 15)!)
+        yesterday.activeCalories = 300
+        yesterday.healthKitActiveCalories = 455
+        yesterday.exerciseMinutes = 38
+        let context = CoachContext(now: CoachScenario.now, timeZone: CoachScenario.timeZone, work: nil,
+                                   bedtimeMinutes: nil, physical: nil, mental: nil, today: nil, yesterday: yesterday)
+        let text = context.render()
+        XCTAssertTrue(text.contains("Yesterday: 455 active calories, 38 exercise minutes (Apple)."), text)
+    }
+
     func testKilometers() {
         var context = CoachScenario.context()
         context.usesMiles = false
