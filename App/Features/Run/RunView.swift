@@ -4,7 +4,9 @@ import MapKit
 import EightyTwentyCore
 
 /// Record a run or walk like Strava: Start, Pause/Resume, Finish (which saves it), then
-/// Discard if you didn't mean to keep it.
+/// Discard if you didn't mean to keep it. Running and walking are told apart by pace as you
+/// go (`GaitDetector`): the route is orange where you ran and green where you walked, and on
+/// Auto the finished recording is saved as whichever you did more of.
 /// The map shows where to run, before and during: every path colored by surface and the
 /// researched routes and tracks (`RouteCatalog`), filtered by the surface chips, with your
 /// own line drawn over them.
@@ -12,11 +14,23 @@ struct RunView: View {
     /// What to record when nothing is in progress. Nil means whatever you picked last.
     var activity: ActivityKind? = nil
 
+    /// The picker before you start.
+    private enum Choice: String, CaseIterable, Identifiable {
+        case auto, run, walk
+        var id: String { rawValue }
+        var title: String { self == .auto ? "Auto" : self == .run ? "Run" : "Walk" }
+    }
+
     @Environment(AppModel.self) private var model
     @AppStorage(PrefKey.usesMiles) private var usesMiles = Units.defaultUsesMiles
-    @AppStorage(PrefKey.recordActivity) private var lastActivity = ActivityKind.run.rawValue
+    @AppStorage(PrefKey.recordChoice) private var lastChoice = Choice.auto.rawValue
     @AppStorage(PrefKey.cueEvery) private var cueEvery = 1.0
     @AppStorage(PrefKey.cueSpeak) private var cueSpeak = true
+    @AppStorage(PrefKey.gaitCallouts) private var gaitCallouts = true
+    @AppStorage(PrefKey.cueSayDistance) private var cueSayDistance = true
+    @AppStorage(PrefKey.cueSayTime) private var cueSayTime = true
+    @AppStorage(PrefKey.cueSayAverage) private var cueSayAverage = true
+    @AppStorage(PrefKey.cueSayLast) private var cueSayLast = true
     /// Surface chips, as `RunSurface.stored` text. Not remembered between visits: a filter
     /// left on from last time hid every track nearby and was easy to miss, so each visit
     /// starts with everything showing.
@@ -43,7 +57,15 @@ struct RunView: View {
     private var unit: String { Units.label(usesMiles: usesMiles) }
     /// "run" or "walk", for buttons.
     private var noun: String { recorder.activity.title.lowercased() }
-    private var tint: Color { recorder.activity == .walk ? .green : .orange }
+    /// What the title and colors show: on Auto, what you're doing right now (nothing yet
+    /// before you start); otherwise what you picked. Once finished, what it was saved as.
+    private var showing: ActivityKind? {
+        guard recorder.autoDetect, recorder.state != .finished else { return recorder.activity }
+        return recorder.state == .idle ? nil : recorder.currentGait?.activity
+    }
+    private var title: String { showing?.title ?? "Run or walk" }
+    private var tint: Color { showing == .walk ? .green : .orange }
+    private var perUnit: String { usesMiles ? "/mi" : "/km" }
     private var surfaces: Set<RunSurface> { RunSurface.set(from: surfacesStored) }
     /// The chips and the routes list are for picking where to go, before you start. The
     /// paths and routes themselves stay on the map the whole time, so you can run over them.
@@ -70,13 +92,16 @@ struct RunView: View {
                     .padding(.horizontal)
                     .padding(.top, 12)
             }
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                stats(at: context.date)
+            if recorder.state == .finished {
+                // Splits and the run/walk stretches can run long.
+                ScrollView { statsTimeline }
+            } else {
+                statsTimeline
             }
             controls
                 .padding(.vertical, 24)
         }
-        .navigationTitle(recorder.activity.title)
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(recorder.state == .running || recorder.state == .paused)
         .toolbar {
@@ -85,6 +110,10 @@ struct RunView: View {
         .onChange(of: cueEvery) { recorder.updateCues() }
         .onChange(of: surfacesStored) { refreshLayers() }
         .onChange(of: showTrails) { refreshLayers() }
+        .task {
+            // Once: what you've already recorded teaches Auto your paces.
+            await model.importPastPaces()
+        }
         .task {
             await library.load()
             refreshLayers()
@@ -108,9 +137,17 @@ struct RunView: View {
         }
         .onAppear {
             if recorder.state == .idle {
-                recorder.activity = activity ?? ActivityKind(rawValue: lastActivity) ?? .run
+                if let activity {
+                    recorder.activity = activity
+                    recorder.autoDetect = false
+                } else {
+                    apply(Choice(rawValue: lastChoice) ?? .auto)
+                }
                 recorder.reset(usesMiles: usesMiles)
                 recorder.prepare()
+            } else if recorder.state == .finished {
+                // Back on a finished one (or one brought back after the app closed).
+                showWholeRoute()
             }
         }
         .onDisappear {
@@ -119,6 +156,16 @@ struct RunView: View {
         .onChange(of: recorder.state) { _, state in
             UIApplication.shared.isIdleTimerDisabled = state == .running
             if state != .idle { selection = nil }
+            if state == .finished {
+                // Waits for the map to shrink to make room for the stats, so the route is
+                // fitted to the size it ends up, not the full screen it was.
+                Task {
+                    try? await Task.sleep(for: .milliseconds(350))
+                    withAnimation { showWholeRoute() }
+                }
+            } else if state == .idle {
+                camera = .userLocation(fallback: .automatic)
+            }
             refreshLayers()
         }
         .confirmationDialog("Discard this \(noun)?", isPresented: $confirmDiscard, titleVisibility: .visible) {
@@ -143,23 +190,73 @@ struct RunView: View {
             }
             Toggle("Read out loud", isOn: $cueSpeak)
                 .disabled(cueEvery == 0)
+            Section("Read out") {
+                // Stays open, so you can tick several in one go.
+                Group {
+                    Toggle("Distance", isOn: $cueSayDistance)
+                    Toggle("Time", isOn: $cueSayTime)
+                    Toggle("Average pace", isOn: $cueSayAverage)
+                    Toggle(lastPaceLabel, isOn: $cueSayLast)
+                }
+                .menuActionDismissBehavior(.disabled)
+                .disabled(cueEvery == 0 || !cueSpeak)
+            }
+            Section("When it sees you change") {
+                Toggle("Say running, walking, stopped", isOn: $gaitCallouts)
+            }
         } label: {
-            Image(systemName: cueEvery > 0 ? "bell.badge" : "bell.slash")
+            Image(systemName: cueEvery > 0 || gaitCallouts ? "bell.badge" : "bell.slash")
         }
-        .accessibilityLabel("Distance updates")
+        .accessibilityLabel("Updates while you record")
+    }
+
+    /// "Last mile pace", "Last 0.5 mi pace".
+    private var lastPaceLabel: String {
+        let every = cueEvery > 0 ? cueEvery : 1
+        let stretch = every == 1 ? (usesMiles ? "mile" : "km") : "\(DistanceCues.number(every)) \(unit)"
+        return "Last \(stretch) pace"
     }
 
     private var updatesSummary: String {
-        guard cueEvery > 0 else { return "No distance updates. Tap the bell to turn them on." }
-        return "Updates every \(DistanceCues.number(cueEvery)) \(unit)\(cueSpeak ? ", read out loud" : ""). Tap the bell to change."
+        var parts = [cueEvery > 0
+            ? "Updates every \(DistanceCues.number(cueEvery)) \(unit)\(cueSpeak ? ", read out loud" : "")."
+            : "No distance updates."]
+        if gaitCallouts { parts.append("Says running, walking and stopped as they change.") }
+        parts.append("Tap the bell to change.")
+        return parts.joined(separator: " ")
     }
 
+    @ViewBuilder
     private var activityPicker: some View {
-        Picker("Recording", selection: Binding(
+        if recorder.state == .idle {
+            Picker("Recording", selection: Binding(
+                get: { recorder.autoDetect ? Choice.auto : recorder.activity == .walk ? .walk : .run },
+                set: { choice in
+                    apply(choice)
+                    lastChoice = choice.rawValue
+                }
+            )) {
+                ForEach(Choice.allCases) { choice in
+                    Text(choice.title).tag(choice)
+                }
+            }
+            .pickerStyle(.segmented)
+        } else {
+            savedAsPicker
+        }
+    }
+
+    private func apply(_ choice: Choice) {
+        recorder.autoDetect = choice == .auto
+        if choice != .auto { recorder.activity = choice == .walk ? .walk : .run }
+    }
+
+    /// After you finish, in case it picked (or you picked) wrong.
+    private var savedAsPicker: some View {
+        Picker("Saved as", selection: Binding(
             get: { recorder.activity },
             set: { kind in
                 recorder.activity = kind
-                lastActivity = kind.rawValue
                 // Already saved: change it in the log and Apple Health too.
                 if recorder.state == .finished, let log = model.recorded {
                     Task { await model.change(log, to: kind) }
@@ -182,14 +279,18 @@ struct RunView: View {
                 UserAnnotation()
                 trailLayer
                 routeLayer
-                // The smoothed track, one line per segment so a pause doesn't draw a straight
-                // line across town. White-cased like the routes, and on top of them.
-                ForEach(Array(recorder.tracker.segments.filter { $0.count > 1 }.enumerated()), id: \.offset) { _, segment in
-                    let coordinates = segment.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
-                    MapPolyline(coordinates: coordinates)
+                // The smoothed track, a line per pause-free stretch so a pause doesn't draw a
+                // straight line across town, orange where you ran and green where you walked.
+                // White-cased like the routes, and on top of them: every casing first, so one
+                // line's casing doesn't cover the end of the line before it.
+                let lines = trackLines
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    MapPolyline(coordinates: line.coordinates)
                         .stroke(.white, style: StrokeStyle(lineWidth: 9, lineCap: .round, lineJoin: .round))
-                    MapPolyline(coordinates: coordinates)
-                        .stroke(tint, style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+                }
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    MapPolyline(coordinates: line.coordinates)
+                        .stroke(Self.color(line.gait), style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
                 }
             }
             .mapStyle(.standard(emphasis: .muted))
@@ -236,6 +337,23 @@ struct RunView: View {
                     .padding(8)
             }
         }
+    }
+
+    private var trackLines: [(gait: Gait, coordinates: [CLLocationCoordinate2D])] {
+        let otherwise: Gait = recorder.activity == .walk ? .walk : .run
+        return GaitDetector.lines(recorder.tracker.segments, gaits: recorder.gaits, otherwise: otherwise).map { line in
+            (gait: line.gait, coordinates: line.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) })
+        }
+    }
+
+    static func color(_ gait: Gait) -> Color { gait == .walk ? .green : .orange }
+
+    /// Zooms out to the whole route with a margin, like Strava, so a screenshot of the
+    /// finished screen shows where you went. Does nothing before there's a route.
+    private func showWholeRoute() {
+        let points = recorder.tracker.segments.joined().map { GeoPoint(latitude: $0.latitude, longitude: $0.longitude) }
+        guard let box = GeoBox(around: points) else { return }
+        camera = .region(box.padded(by: 0.12).region)
     }
 
     /// Every path in view, in its surface's color; faded where the surface is a guess.
@@ -339,6 +457,52 @@ struct RunView: View {
 
     // MARK: Stats
 
+    private var statsTimeline: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            stats(at: context.date)
+        }
+    }
+
+    /// "9:40 /mi" for a speed in meters per second.
+    private func pace(speed: Double) -> String {
+        "\(PaceFormat.pace(1 / speed, unitMeters: unitMeters)) \(perUnit)"
+    }
+
+    /// Before you start on Auto: where the lines are and whether they're learned yet.
+    private var autoSummary: String {
+        let profile = recorder.paceProfile
+        let cadence = Int(profile.cadenceThreshold.rounded())
+        var text = "Auto: \(cadence)+ steps a minute is running. If the phone can't count steps, faster than \(pace(speed: profile.threshold)) is."
+        if profile.isLearned {
+            text += " Your paces: run \(pace(speed: profile.runSpeed)), walk \(pace(speed: profile.walkSpeed))."
+        }
+        if profile.isCadenceLearned {
+            text += " Your steps: run \(Int(profile.runCadence.rounded())), walk \(Int(profile.walkCadence.rounded())) a minute."
+        }
+        if !profile.isLearned || !profile.isCadenceLearned {
+            text += " It learns yours as you record."
+        }
+        return text
+    }
+
+    /// "Ran 2.10 mi · 22:10   Walked 0.35 mi · 5:02" while you record.
+    @ViewBuilder
+    private var gaitSoFar: some View {
+        let totals = GaitDetector.totals(recorder.gaits)
+        if !totals.isEmpty {
+            HStack(spacing: 16) {
+                ForEach([Gait.run, .walk], id: \.self) { gait in
+                    if let total = totals[gait] {
+                        Label("\(gait == .run ? "Ran" : "Walked") \(PaceFormat.distance(total.meters, unitMeters: unitMeters)) \(unit) · \(PaceFormat.duration(total.seconds))",
+                              systemImage: gait.activity.systemImage)
+                            .foregroundStyle(Self.color(gait))
+                    }
+                }
+            }
+            .font(.footnote.weight(.semibold).monospacedDigit())
+        }
+    }
+
     private func stats(at now: Date) -> some View {
         let tracker = recorder.tracker
         return VStack(spacing: 16) {
@@ -349,10 +513,24 @@ struct RunView: View {
             } else if recorder.state == .idle {
                 Text(recorder.gpsQuality).font(.footnote).foregroundStyle(.secondary)
                 Text(updatesSummary).font(.footnote).foregroundStyle(.secondary)
+                if recorder.autoDetect {
+                    Text(autoSummary)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal)
+                }
             } else if recorder.state == .running, tracker.isStopped {
                 Label("Stopped. The clock starts again when you do.", systemImage: "pause.circle")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+            } else if recorder.state == .running, let gait = recorder.currentGait {
+                Label(gait == .run ? "Running" : "Walking", systemImage: gait.activity.systemImage)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Self.color(gait))
+            }
+            if recorder.state == .running || recorder.state == .paused {
+                gaitSoFar
             }
 
             HStack {
@@ -375,6 +553,10 @@ struct RunView: View {
                 }
             }
 
+            if recorder.state == .finished {
+                gaitSummary
+            }
+
             if recorder.state == .finished, !tracker.splits.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Splits").font(.headline)
@@ -391,6 +573,56 @@ struct RunView: View {
             }
         }
         .padding(.top, 16)
+    }
+
+    /// How much you ran and walked, and each stretch in order, once there's both.
+    @ViewBuilder
+    private var gaitSummary: some View {
+        let segments = recorder.gaits
+        let totals = GaitDetector.totals(segments)
+        let moving = segments.reduce(0) { $0 + $1.seconds }
+        if let picked = recorder.pickedFromPace, picked == recorder.activity, moving > 0 {
+            let ran = totals[.run]?.seconds ?? 0
+            Text("Saved as a \(noun) from your pace: running \(PaceFormat.duration(ran)) of \(PaceFormat.duration(moving)). Pick the other one above if that's wrong.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal)
+        }
+        if totals.count > 1 {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Running and walking").font(.headline)
+                ForEach([Gait.run, .walk], id: \.self) { gait in
+                    if let total = totals[gait] {
+                        gaitRow(gait == .run ? "Running" : "Walking", gait: gait, seconds: total.seconds, meters: total.meters)
+                            .fontWeight(.semibold)
+                    }
+                }
+                if segments.count > 2 {
+                    ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+                        gaitRow(segment.gait == .run ? "Run" : "Walk", gait: segment.gait,
+                                seconds: segment.seconds, meters: segment.meters)
+                    }
+                    .padding(.top, 4)
+                }
+            }
+            .padding(.horizontal)
+        }
+    }
+
+    private func gaitRow(_ label: String, gait: Gait, seconds: Double, meters: Double) -> some View {
+        HStack {
+            Circle().fill(Self.color(gait)).frame(width: 8, height: 8)
+            Text(label)
+            Spacer()
+            Text(PaceFormat.duration(seconds))
+            Text("\(PaceFormat.distance(meters, unitMeters: unitMeters)) \(unit)")
+                .frame(minWidth: 64, alignment: .trailing)
+            Text("\(PaceFormat.pace(meters > 0 ? seconds / meters : nil, unitMeters: unitMeters)) \(perUnit)")
+                .frame(minWidth: 80, alignment: .trailing)
+        }
+        .font(.subheadline)
+        .monospacedDigit()
     }
 
     private func stat(_ value: String, _ label: String) -> some View {

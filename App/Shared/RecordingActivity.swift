@@ -17,6 +17,13 @@ struct RecordingAttributes: ActivityAttributes {
         var meters: Double
         /// The latest distance update, like "2 miles in 18:40".
         var latest: String?
+        /// On auto: running or walking right now, as an `ActivityKind` raw value.
+        var gait: String? = nil
+        /// How far and how long you've run and walked so far (`GaitDetector`). Nil for none.
+        var ranMeters: Double? = nil
+        var ranSeconds: Double? = nil
+        var walkedMeters: Double? = nil
+        var walkedSeconds: Double? = nil
 
         var clockStart: Date { at.addingTimeInterval(-movingSeconds) }
 
@@ -30,4 +37,9 @@ struct RecordingAttributes: ActivityAttributes {
     var unitLabel: String
 
     var activity: ActivityKind { ActivityKind(rawValue: kind) ?? .run }
+
+    /// What to show: running or walking right now when it's on auto, otherwise what you picked.
+    func showing(_ state: ContentState) -> ActivityKind {
+        state.gait.flatMap(ActivityKind.init(rawValue:)) ?? activity
+    }
 }

@@ -19,9 +19,9 @@ struct RecordingActivityWidget: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Label(context.attributes.activity.title, systemImage: context.attributes.activity.systemImage)
+                    Label(context.attributes.showing(context.state).title, systemImage: context.attributes.showing(context.state).systemImage)
                         .font(.headline)
-                        .foregroundStyle(context.attributes.tint)
+                        .foregroundStyle(context.attributes.tint(context.state))
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     ClockText(state: context.state)
@@ -35,16 +35,16 @@ struct RecordingActivityWidget: Widget {
                     }
                 }
             } compactLeading: {
-                Image(systemName: context.attributes.activity.systemImage)
-                    .foregroundStyle(context.attributes.tint)
+                Image(systemName: context.attributes.showing(context.state).systemImage)
+                    .foregroundStyle(context.attributes.tint(context.state))
             } compactTrailing: {
                 Text("\(context.attributes.distance(context.state)) \(context.attributes.unitLabel)")
                     .monospacedDigit()
             } minimal: {
-                Image(systemName: context.attributes.activity.systemImage)
-                    .foregroundStyle(context.attributes.tint)
+                Image(systemName: context.attributes.showing(context.state).systemImage)
+                    .foregroundStyle(context.attributes.tint(context.state))
             }
-            .keylineTint(context.attributes.tint)
+            .keylineTint(context.attributes.tint(context.state))
         }
     }
 }
@@ -56,9 +56,9 @@ private struct LockScreenView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label(attributes.activity.title, systemImage: attributes.activity.systemImage)
+                Label(attributes.showing(state).title, systemImage: attributes.showing(state).systemImage)
                     .font(.headline)
-                    .foregroundStyle(attributes.tint)
+                    .foregroundStyle(attributes.tint(state))
                 Spacer()
                 if state.isPaused {
                     Text(state.isStopped ? "Stopped" : "Paused").font(.subheadline.bold()).foregroundStyle(.secondary)
@@ -69,11 +69,38 @@ private struct LockScreenView: View {
                 Stat(label: attributes.unitLabel) { Text(attributes.distance(state)) }
                 Stat(label: "avg /\(attributes.unitLabel)") { Text(attributes.pace(state)) }
             }
+            if state.ranMeters != nil || state.walkedMeters != nil {
+                HStack(spacing: 16) {
+                    GaitAmount(title: "Ran", systemImage: "figure.run", meters: state.ranMeters, seconds: state.ranSeconds,
+                               attributes: attributes)
+                        .foregroundStyle(.orange)
+                    GaitAmount(title: "Walked", systemImage: "figure.walk", meters: state.walkedMeters,
+                               seconds: state.walkedSeconds, attributes: attributes)
+                        .foregroundStyle(.green)
+                }
+            }
             if let latest = state.latest {
                 Text(latest).font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding()
+    }
+}
+
+/// "Ran 2.10 mi · 22:10": how much of the recording so far was running, or walking.
+private struct GaitAmount: View {
+    let title: String
+    let systemImage: String
+    let meters: Double?
+    let seconds: Double?
+    let attributes: RecordingAttributes
+
+    var body: some View {
+        Label("\(title) \(PaceFormat.distance(meters ?? 0, unitMeters: attributes.unitMeters)) \(attributes.unitLabel) · \(PaceFormat.duration(seconds ?? 0))",
+              systemImage: systemImage)
+            .font(.caption.weight(.semibold).monospacedDigit())
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
     }
 }
 
@@ -106,7 +133,7 @@ private struct Stat<Value: View>: View {
 }
 
 extension RecordingAttributes {
-    var tint: Color { activity == .walk ? .green : .orange }
+    func tint(_ state: ContentState) -> Color { showing(state) == .walk ? .green : .orange }
 
     func distance(_ state: ContentState) -> String {
         PaceFormat.distance(state.meters, unitMeters: unitMeters)
