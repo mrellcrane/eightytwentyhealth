@@ -144,7 +144,7 @@ struct TodayView: View {
 
     /// Today's session for the goal you pick, from your running plan, recent lifting and readiness.
     private func trainingCard(input: BarsInput) -> some View {
-        let training = TrainingInput(healthRuns: model.healthRuns, activities: activities)
+        let training = TrainingInput(healthRuns: model.healthRuns, healthWorkouts: model.healthWorkouts, activities: activities)
         let today = DayKey(date: .now)
         let context = TrainingContext(
             today: today,

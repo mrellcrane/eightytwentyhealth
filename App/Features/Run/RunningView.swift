@@ -39,7 +39,7 @@ struct RunningView: View {
     }
 
     var body: some View {
-        let input = TrainingInput(healthRuns: model.healthRuns, activities: activities)
+        let input = TrainingInput(healthRuns: model.healthRuns, healthWorkouts: model.healthWorkouts, activities: activities)
         let checkIns = RunCheckIns.decode(checkInsRaw)
         let today = DayKey(date: .now)
 

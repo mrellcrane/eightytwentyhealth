@@ -172,7 +172,8 @@ struct AskView: View {
             }
             .onChange(of: showingContext) {
                 if showingContext {
-                    preview = coach.makeContext(question: question, checkIn: checkIn, modelContext: context).render()
+                    preview = coach.makeContext(question: question, checkIn: checkIn, modelContext: context,
+                                                workouts: model.healthWorkouts).render()
                 }
             }
 
@@ -220,7 +221,7 @@ struct AskView: View {
         guard canAsk, coach.conversation == nil else { return }
         focus = nil
         // The context is built first, so the check-in below doesn't show up twice.
-        coach.begin(text, checkIn: checkIn, modelContext: context)
+        coach.begin(text, checkIn: checkIn, modelContext: context, workouts: model.healthWorkouts)
         if let energy { Recommendations.saveEnergy(energy) }
         if let face {
             let energy = energy

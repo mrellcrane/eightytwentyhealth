@@ -91,8 +91,9 @@ final class CoachService {
 
     /// Starts a new conversation. The context is built here, before anything
     /// else gets logged, so it shows the moment you asked.
-    func begin(_ question: String, checkIn: CoachContext.CheckIn?, modelContext: ModelContext) {
-        let text = makeContext(question: question, checkIn: checkIn, modelContext: modelContext).render()
+    func begin(_ question: String, checkIn: CoachContext.CheckIn?, modelContext: ModelContext,
+               workouts: [WorkoutSummary] = []) {
+        let text = makeContext(question: question, checkIn: checkIn, modelContext: modelContext, workouts: workouts).render()
         conversation = CoachConversation(context: text, question: question.trimmingCharacters(in: .whitespacesAndNewlines))
         logID = UUID()
         errorMessage = nil
@@ -242,7 +243,7 @@ final class CoachService {
     // MARK: Context
 
     func makeContext(question: String, checkIn: CoachContext.CheckIn?, modelContext: ModelContext,
-                     now: Date = .now) -> CoachContext {
+                     workouts: [WorkoutSummary] = [], now: Date = .now) -> CoachContext {
         let defaults = UserDefaults.standard
         // A recent "energy right now" rating counts as part of what you're reporting.
         var checkIn = checkIn
@@ -284,6 +285,7 @@ final class CoachService {
                     amount: log.amount.map { "\($0.formatted()) \(log.activityKind?.unitLabel ?? "")" }
                 )
             },
+            workouts: workouts,
             moods: repository.moods(since: recent).map {
                 CoachContext.Mood(timestamp: $0.timestamp, valence: $0.valence, energy: $0.energy, emotions: $0.emotions)
             },

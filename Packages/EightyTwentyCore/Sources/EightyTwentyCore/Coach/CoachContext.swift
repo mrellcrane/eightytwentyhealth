@@ -81,6 +81,8 @@ public struct CoachContext: Equatable, Sendable {
     public var yesterday: SensorDay?
     /// Last 48 hours.
     public var activities: [Activity]
+    /// Workouts in Apple Health, any kind, from any app. Shown for the last 7 days.
+    public var workouts: [WorkoutSummary]
     /// Last 48 hours.
     public var moods: [Mood]
     public var checkIn: CheckIn?
@@ -92,8 +94,8 @@ public struct CoachContext: Equatable, Sendable {
 
     public init(now: Date, timeZone: TimeZone, work: WorkHours?, bedtimeMinutes: Int?, physical: BarDisplay?,
                 mental: BarDisplay?, today: SensorDay?, yesterday: SensorDay?, activities: [Activity] = [],
-                moods: [Mood] = [], checkIn: CheckIn? = nil, tried: [InterventionLog] = [], studies: [Study] = [],
-                usesMiles: Bool = true) {
+                workouts: [WorkoutSummary] = [], moods: [Mood] = [], checkIn: CheckIn? = nil,
+                tried: [InterventionLog] = [], studies: [Study] = [], usesMiles: Bool = true) {
         self.now = now
         self.timeZone = timeZone
         self.work = work
@@ -103,6 +105,7 @@ public struct CoachContext: Equatable, Sendable {
         self.today = today
         self.yesterday = yesterday
         self.activities = activities
+        self.workouts = workouts
         self.moods = moods
         self.checkIn = checkIn
         self.tried = tried
@@ -111,6 +114,7 @@ public struct CoachContext: Equatable, Sendable {
     }
 
     public static let recentWindow: TimeInterval = 48 * 3600
+    public static let workoutWindow: TimeInterval = 7 * 86400
     public static let triedWindow: TimeInterval = 30 * 86400
 
     public func render() -> String {
@@ -151,6 +155,17 @@ public struct CoachContext: Equatable, Sendable {
             "Logged in the last 48 hours:\n"
                 + (recentActivities.isEmpty ? "- Nothing" : recentActivities.map { "- " + activityLine($0) }.joined(separator: "\n"))
         )
+
+        let recentWorkouts = workouts
+            .filter { $0.start <= now && now.timeIntervalSince($0.start) <= Self.workoutWindow }
+            .sorted { $0.start < $1.start }
+        if !recentWorkouts.isEmpty {
+            sections.append(
+                "Workouts in Apple Health in the last 7 days (any kind, any app or watch):\n"
+                    + recentWorkouts.map { "- \(format($0.start, "EEE h:mm a")): \($0.line(usesMiles: usesMiles))" }
+                        .joined(separator: "\n")
+            )
+        }
 
         let recentMoods = moods
             .filter { $0.timestamp <= now && now.timeIntervalSince($0.timestamp) <= Self.recentWindow }

@@ -107,6 +107,23 @@ final class HealthKitService {
         }
     }
 
+    /// Every workout in Health, of any kind, from every app and the watch, for the coach.
+    /// Sessions saved twice (a watch and the Oura app) overlap in time and count once.
+    func workouts(from start: Date, to end: Date) async -> [WorkoutSummary] {
+        guard isAvailable else { return [] }
+        let found = (try? await samples(of: HKObjectType.workoutType(), from: start, to: end)) ?? []
+        let distance = HKQuantityType(.distanceWalkingRunning)
+        let all = found.compactMap { sample -> WorkoutSummary? in
+            guard let workout = sample as? HKWorkout else { return nil }
+            let type = workout.workoutActivityType
+            let meters = workout.statistics(for: distance)?.sumQuantity()?.doubleValue(for: .meter())
+                ?? workout.totalDistance?.doubleValue(for: .meter())
+            return WorkoutSummary(start: workout.startDate, end: workout.endDate, name: type.coachName,
+                                  isStrength: type.isStrength, distanceMeters: meters.flatMap { $0 > 0 ? $0 : nil })
+        }
+        return WorkoutSummary.distinct(all)
+    }
+
     /// Moods you logged in Apple's Health app (or another app), for import.
     func externalMoods(from start: Date, to end: Date) async -> [HealthKitMood] {
         guard isAvailable else { return [] }
@@ -398,5 +415,52 @@ enum MoodLabels {
 
     static func name(for label: HKStateOfMind.Label) -> String? {
         map.first { $0.value == label }?.key
+    }
+}
+
+
+extension HKWorkoutActivityType {
+    /// Lifting, for the gym days the training suggestions count.
+    var isStrength: Bool {
+        self == .traditionalStrengthTraining || self == .functionalStrengthTraining
+    }
+
+    /// A plain name for the coach. Anything unusual reads as "Workout" rather than a code.
+    var coachName: String {
+        switch self {
+        case .running: return "Run"
+        case .walking: return "Walk"
+        case .hiking: return "Hike"
+        case .cycling: return "Cycling"
+        case .swimming: return "Swim"
+        case .rowing: return "Rowing"
+        case .elliptical: return "Elliptical"
+        case .stairClimbing, .stairs, .stepTraining: return "Stairs"
+        case .traditionalStrengthTraining: return "Strength training"
+        case .functionalStrengthTraining: return "Functional strength"
+        case .coreTraining: return "Core training"
+        case .highIntensityIntervalTraining: return "HIIT"
+        case .crossTraining: return "Cross training"
+        case .mixedCardio: return "Mixed cardio"
+        case .yoga: return "Yoga"
+        case .pilates: return "Pilates"
+        case .barre: return "Barre"
+        case .flexibility: return "Flexibility"
+        case .mindAndBody: return "Mind and body"
+        case .cooldown: return "Cooldown"
+        case .socialDance, .cardioDance: return "Dance"
+        case .tennis: return "Tennis"
+        case .pickleball: return "Pickleball"
+        case .basketball: return "Basketball"
+        case .soccer: return "Soccer"
+        case .golf: return "Golf"
+        case .climbing: return "Climbing"
+        case .skatingSports: return "Skating"
+        case .downhillSkiing, .crossCountrySkiing, .snowboarding: return "Snow sports"
+        case .paddleSports: return "Paddling"
+        case .surfingSports: return "Surfing"
+        case .kickboxing, .boxing, .martialArts: return "Combat sport"
+        default: return "Workout"
+        }
     }
 }

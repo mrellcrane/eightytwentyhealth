@@ -129,6 +129,7 @@ struct CoachView: View {
         guard !question.isEmpty else { return }
         draft = ""
         Task {
+            await model.refreshWorkouts()
             let sent = await session.send(question) { CoachBriefing.systemPrompt(model.coachSnapshot()) }
             if !sent { draft = question }
         }

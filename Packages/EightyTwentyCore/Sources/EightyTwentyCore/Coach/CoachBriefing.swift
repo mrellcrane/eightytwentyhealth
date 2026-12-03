@@ -54,6 +54,8 @@ public enum CoachBriefing {
         public var checkIns: [DayKey: RunSignal]
         public var plan: RunningPlan?
         public var strengthDays: [DayKey]
+        /// Every workout in Apple Health (any app, any kind), newest or oldest first.
+        public var workouts: [WorkoutSummary]
         public var patterns: [PersonalPattern]
         /// What you wrote in Settings for the coach (history, goals). Never logged.
         public var notes: String
@@ -61,7 +63,7 @@ public enum CoachBriefing {
         public init(now: Date, calendar: Calendar = .current, bars: [BarDisplay], sensors: [DayKey: SensorDay],
                     reports: [DayKey: SelfReportDay], activities: [DayKey: Set<ActivityKind>], runs: [RunEntry],
                     walks: [RunEntry] = [], checkIns: [DayKey: RunSignal], plan: RunningPlan?, strengthDays: [DayKey],
-                    patterns: [PersonalPattern], notes: String) {
+                    workouts: [WorkoutSummary] = [], patterns: [PersonalPattern], notes: String) {
             self.now = now
             self.calendar = calendar
             self.bars = bars
@@ -73,6 +75,7 @@ public enum CoachBriefing {
             self.checkIns = checkIns
             self.plan = plan
             self.strengthDays = strengthDays
+            self.workouts = workouts
             self.patterns = patterns
             self.notes = notes
         }
@@ -90,6 +93,9 @@ public enum CoachBriefing {
         - Ground advice in research. Name the study or review (first author and year) when you lean on one, and say \
         plainly when evidence is thin or mixed. Never invent a citation.
         - Use their numbers. Compare today with their own recent days, not population norms.
+        - Their workouts come from Apple Health: every kind, from every app and their watch. Read the Workouts \
+        section before saying how long it's been since they trained. If it lists none, say you can't see any; \
+        don't tell them they've stopped.
         - Respect the running plan and its rules. Don't suggest more running than this week's plan leaves, and \
         treat new heel, Achilles or joint pain as a reason to back off and check with a doctor.
         - You are not their doctor. For anything medical, suggest what to ask their clinician.
@@ -132,6 +138,7 @@ public enum CoachBriefing {
         }
 
         out.append(contentsOf: running(s, today: today))
+        out.append(contentsOf: workouts(s, today: today))
 
         let gym = s.strengthDays.filter { $0 > today.adding(days: -28) && $0 <= today }.sorted(by: >)
         let gymLine = gym.isEmpty ? "None logged." : gym.map(\.rawValue).joined(separator: ", ")
@@ -237,6 +244,33 @@ public enum CoachBriefing {
             walk.miles > 0 ? "\(walk.day.rawValue): \(RunningPlan.format(walk.miles)) mi" : "\(walk.day.rawValue): walk"
         }
         out.append("Walks are kept apart from runs and never count toward the plan or its weekly limits, so walking is fine any day, including once this week's runs are done. Walks, last 28 days: \(walkLines.isEmpty ? "none logged" : walkLines.joined(separator: "; ")).")
+        return out
+    }
+
+    /// Every workout Apple Health has for the last 30 days, so "when did I last work out" has an answer
+    /// that isn't limited to what was logged by hand in this app.
+    private static func workouts(_ s: Snapshot, today: DayKey) -> [String] {
+        let first = today.adding(days: -29)
+        let recent = s.workouts
+            .filter { let day = DayKey(date: $0.start, calendar: s.calendar); return day >= first && day <= today }
+            .sorted { $0.start > $1.start }
+        var out = ["## Workouts from Apple Health (every kind, every app and their watch), last 30 days, newest first"]
+        guard let latest = recent.first else {
+            out.append("None found. That can also mean Health access is off or the phone hasn't synced yet, so don't tell them they've stopped working out on this alone.")
+            return out
+        }
+
+        let lastDay = DayKey(date: latest.start, calendar: s.calendar)
+        let ago = lastDay.days(until: today)
+        let when = ago == 0 ? "today" : ago == 1 ? "yesterday" : "\(ago) days ago"
+        let week = recent.filter { DayKey(date: $0.start, calendar: s.calendar) > today.adding(days: -7) }.count
+        out.append("Most recent: \(when) (\(lastDay.rawValue)). \(recent.count) in the last 30 days, \(week) in the last 7.")
+
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.timeZone = s.calendar.timeZone
+        format.dateFormat = "yyyy-MM-dd (EEE) h:mm a"
+        out.append(contentsOf: recent.map { "\(format.string(from: $0.start)): \($0.line())" })
         return out
     }
 

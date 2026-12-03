@@ -35,6 +35,8 @@ final class AppModel {
     private(set) var healthAsked: Bool?
     /// Running workouts from Apple Health over the last 120 days. Refreshed on foreground.
     private(set) var healthRuns: [HealthKitRun] = []
+    /// Every kind of workout in Apple Health over the last 30 days, for the coach.
+    private(set) var healthWorkouts: [WorkoutSummary] = []
     /// The run or walk saved when you last finished recording, for Discard and the run/walk picker.
     private(set) var recorded: ActivityLog?
     /// While the one just recorded is going into Apple Health.
@@ -70,6 +72,7 @@ final class AppModel {
         await refreshHealthStatus()
         await sync.syncIfStale(context: context)
         await refreshRuns()
+        await refreshWorkouts()
         markMorningBriefSeenIfLooking()
         await backup.backupIfDue(context: context)
         BackgroundRefresh.schedule()
@@ -109,6 +112,15 @@ final class AppModel {
         Log.health.info("Runs from Health: \(healthRuns.count)")
     }
 
+    /// Re-reads the last 30 days of workouts from Health. Also done right before the coach starts
+    /// a conversation, so a session you finished minutes ago is in it.
+    func refreshWorkouts() async {
+        let end = Date.now
+        let start = Calendar.current.date(byAdding: .day, value: -30, to: end) ?? end
+        healthWorkouts = await healthKit.workouts(from: start, to: end)
+        Log.health.info("Workouts from Health: \(healthWorkouts.count)")
+    }
+
     /// A run Apple Health doesn't have: a Strava screenshot, treadmill miles.
     func logManualRun(miles: Double, on date: Date) {
         context.insert(ActivityLog(timestamp: date, kind: .run, distanceMeters: miles * RunningPlan.metersPerMile, source: .manual))
@@ -125,7 +137,7 @@ final class AppModel {
         let gratitude = ((try? context.fetch(FetchDescriptor<GratitudeEntry>())) ?? []).filter { $0.deletedAt == nil }
         let activities = ((try? context.fetch(FetchDescriptor<ActivityLog>())) ?? []).filter { $0.deletedAt == nil }
         let input = BarsInput(snapshots: snapshots, moods: moods, gratitude: gratitude, activities: activities)
-        let training = TrainingInput(healthRuns: healthRuns, activities: activities)
+        let training = TrainingInput(healthRuns: healthRuns, healthWorkouts: healthWorkouts, activities: activities)
 
         var logged: [DayKey: Set<ActivityKind>] = [:]
         for log in activities {
@@ -152,6 +164,7 @@ final class AppModel {
             plan: RunPlanSettings.plan(start: defaults.string(forKey: PrefKey.runPlanStart) ?? "",
                                        miles: defaults.double(forKey: PrefKey.runPlanStartMiles)),
             strengthDays: training.strengthDays,
+            workouts: healthWorkouts,
             patterns: patterns,
             notes: defaults.string(forKey: PrefKey.coachNotes) ?? ""
         )

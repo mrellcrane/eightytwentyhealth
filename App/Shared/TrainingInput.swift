@@ -9,7 +9,7 @@ struct TrainingInput {
     let walks: [RunEntry]
     let strengthDays: [DayKey]
 
-    init(healthRuns: [HealthKitRun], activities: [ActivityLog]) {
+    init(healthRuns: [HealthKitRun], healthWorkouts: [WorkoutSummary] = [], activities: [ActivityLog]) {
         let inHealth = Set(healthRuns.map(\.uuid))
         var runs = healthRuns.map { (span: Overlap.Span(start: $0.start, end: $0.end), meters: $0.meters) }
         for log in activities where log.deletedAt == nil && log.activityKind == .run {
@@ -25,9 +25,12 @@ struct TrainingInput {
         self.walks = activities
             .filter { $0.deletedAt == nil && $0.activityKind == .walk }
             .map { RunEntry(day: DayKey(date: $0.timestamp), miles: ($0.distanceMeters ?? 0) / RunningPlan.metersPerMile) }
-        self.strengthDays = activities
+        // Lifting you did but never logged here (the watch, another app) still counts as a gym day.
+        let logged = activities
             .filter { $0.deletedAt == nil && $0.activityKind == .workout }
             .map { DayKey(date: $0.timestamp) }
+        let fromHealth = healthWorkouts.filter(\.isStrength).map { DayKey(date: $0.start) }
+        self.strengthDays = Array(Set(logged + fromHealth)).sorted()
     }
 }
 

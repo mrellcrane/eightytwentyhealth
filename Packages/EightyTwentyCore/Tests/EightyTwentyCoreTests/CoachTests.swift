@@ -590,6 +590,24 @@ final class CoachContextTests: XCTestCase {
         XCTAssertFalse(text.contains("Health bars"))
     }
 
+    func testHealthWorkoutsFromTheLastWeek() {
+        let now = CoachScenario.now
+        var context = CoachContext(now: now, timeZone: CoachScenario.timeZone, work: nil, bedtimeMinutes: nil,
+                                   physical: nil, mental: nil, today: nil, yesterday: nil)
+        XCTAssertFalse(context.render().contains("Workouts in Apple Health"), "Nothing to say, nothing sent")
+
+        let recent = now.addingTimeInterval(-3 * 86400)
+        let old = now.addingTimeInterval(-9 * 86400)
+        context.workouts = [
+            WorkoutSummary(start: old, end: old.addingTimeInterval(1800), name: "Yoga"),
+            WorkoutSummary(start: recent, end: recent.addingTimeInterval(52 * 60), name: "Strength training", isStrength: true),
+        ]
+        let text = context.render()
+        XCTAssertTrue(text.contains("Workouts in Apple Health in the last 7 days"), text)
+        XCTAssertTrue(text.contains("Strength training, 52 min"), text)
+        XCTAssertFalse(text.contains("Yoga"))
+    }
+
     func testKilometers() {
         var context = CoachScenario.context()
         context.usesMiles = false

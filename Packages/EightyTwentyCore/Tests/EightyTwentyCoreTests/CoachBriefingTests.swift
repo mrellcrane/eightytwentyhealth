@@ -31,6 +31,47 @@ final class CoachBriefingTests: XCTestCase {
         )
     }
 
+    private func workout(daysAgo: Int, hour: Int = 7, name: String, minutes: Double = 45, strength: Bool = false,
+                         meters: Double? = nil) -> WorkoutSummary {
+        let start = today.adding(days: -daysAgo).startDate(in: Self.utc).addingTimeInterval(Double(hour) * 3600)
+        return WorkoutSummary(start: start, end: start.addingTimeInterval(minutes * 60), name: name, isStrength: strength,
+                              distanceMeters: meters)
+    }
+
+    func testPromptListsWorkoutsFromHealth() {
+        var snap = snapshot(plan: nil)
+        snap.workouts = [
+            workout(daysAgo: 30, name: "Cycling"),
+            workout(daysAgo: 12, name: "Yoga", minutes: 30),
+            workout(daysAgo: 5, hour: 8, name: "Strength training", minutes: 52, strength: true),
+            workout(daysAgo: 1, name: "Run", minutes: 34, meters: 5000),
+        ]
+        let prompt = CoachBriefing.systemPrompt(snap)
+        XCTAssertTrue(prompt.contains("## Workouts from Apple Health"))
+        XCTAssertTrue(prompt.contains("Most recent: yesterday (2026-10-15). 3 in the last 30 days, 2 in the last 7."),
+                      "30 days back is outside the window")
+        XCTAssertTrue(prompt.contains("2026-10-15 (Thu) 7:00 AM: Run, 34 min, 3.1 mi"))
+        XCTAssertTrue(prompt.contains("2026-10-11 (Sun) 8:00 AM: Strength training, 52 min"))
+        XCTAssertFalse(prompt.contains("Cycling"))
+        let newest = prompt.range(of: "Run, 34 min")!.lowerBound
+        let oldest = prompt.range(of: "Yoga, 30 min")!.lowerBound
+        XCTAssertLessThan(newest, oldest, "Newest first")
+    }
+
+    func testPromptSaysWhenHealthHasNoWorkouts() {
+        let prompt = CoachBriefing.systemPrompt(snapshot(plan: nil))
+        XCTAssertTrue(prompt.contains("None found. That can also mean Health access is off"))
+        XCTAssertFalse(prompt.contains("Most recent:"))
+        XCTAssertTrue(CoachBriefing.instructions.contains("Read the Workouts section"))
+    }
+
+    func testOverlappingWorkoutsAreOneSession() {
+        let watch = workout(daysAgo: 2, name: "Strength training", minutes: 50, strength: true)
+        let oura = workout(daysAgo: 2, name: "Workout", minutes: 44)
+        let later = workout(daysAgo: 2, hour: 18, name: "Walking", minutes: 20)
+        XCTAssertEqual(WorkoutSummary.distinct([oura, later, watch]), [watch, later])
+    }
+
     func testLinksRoundTrip() {
         for link in CoachLink.allCases {
             XCTAssertEqual(CoachLink(url: link.url), link)
