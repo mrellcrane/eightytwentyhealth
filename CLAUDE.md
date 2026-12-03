@@ -25,6 +25,7 @@ Personal iOS app (SwiftUI, SwiftData + CloudKit, HealthKit, Oura API v2). One us
   ```
 - **Coach live tests**: `CoachLiveTests` calls the real Claude API: the owner's 1 PM scenario (both answers printed), talking that answer through in the chat (two questions), and a study lookup on meditation followed by a library match (`--filter CoachLiveTests`). They run only when `CLAUDE_COACH_API_KEY` is set (cloud sessions; never `ANTHROPIC_API_KEY`, which Claude Code itself may read), and are skipped in CI. Never print or write the key. Run them after any change to the coach's system prompt, schema, context or lookup, and read the advice.
 - **Read-aloud live test**: `ElevenLabsLiveTests` calls the real ElevenLabs API (voice list, then the first piece of a coach answer as MP3). It runs only when `ELEVENLABS_API_KEY` is set and the environment's network policy allows `api.elevenlabs.io`; skipped in CI. Run it after changing the request, model or default voice.
+- **Claude.ai connector** (`server/`, see its README): a Cloudflare Worker the app uploads Health numbers to, served to claude.ai over MCP. `cd server && npm test`; `.github/workflows/health-server.yml` deploys it when `CLOUDFLARE_API_TOKEN` is set. The iOS build bakes its host into the app as `HEALTH_SERVER_HOST`.
 - **App code** (`App/`) only compiles in CI. Keep changes there small and match the surrounding style.
 - A finished build reaches the owner's phone through TestFlight about 15 minutes after the run goes green. Tell them the build number.
 

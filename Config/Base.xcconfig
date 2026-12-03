@@ -7,6 +7,8 @@ OURA_CLIENT_ID =
 OURA_CLIENT_SECRET =
 // Sentry DSN without the https:// (xcconfig reads // as a comment). Empty = logs stay on the phone.
 SENTRY_DSN =
+// The claude.ai connector, without https (see server/). Empty: the app doesn't upload.
+HEALTH_SERVER_HOST =
 
 // Full setup: HealthKit + iCloud (needs a paid Apple Developer account).
 // Without one, set this to App/EightyTwenty-NoCloud.entitlements in Secrets.xcconfig.

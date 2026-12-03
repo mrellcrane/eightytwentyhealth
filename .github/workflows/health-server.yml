@@ -1,0 +1,116 @@
+# Deploys the claude.ai connector (server/) to Cloudflare Workers.
+#
+# One secret (repo Settings > Secrets and variables > Actions):
+#   CLOUDFLARE_API_TOKEN   a Cloudflare API token from the "Edit Cloudflare Workers" template
+#
+# Everything else is found or made here: the account, the KV namespace that holds the data,
+# and a workers.dev subdomain if the account has none yet. The iOS workflow uses the same
+# token to bake the server's address into the app.
+#
+# Run it by hand with "reset" to forget the registered app (after a new phone, say).
+# The next upload from the app registers it again, with a new claude.ai link.
+name: Health server
+
+on:
+  push:
+    branches: ["main", "claude/**"]
+    paths: ["server/**", ".github/workflows/health-server.yml"]
+  workflow_dispatch:
+    inputs:
+      reset:
+        description: "Forget the registered app (it registers again on its next upload)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: health-server
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Test and deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF: https://api.cloudflare.com/client/v4
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Test
+        run: npm test
+
+      - name: Check for the Cloudflare token
+        id: token
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::notice title=Health server not deployed::Add the CLOUDFLARE_API_TOKEN secret to deploy it."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Account, storage and subdomain
+        if: steps.token.outputs.ready == 'true'
+        id: cf
+        run: |
+          set -euo pipefail
+          api() { curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" "$@"; }
+
+          ACCOUNT=$(api "$CF/accounts?per_page=5" | jq -r '.result[0].id // empty')
+          [ -n "$ACCOUNT" ] || { echo "::error::The token can't see any Cloudflare account."; exit 1; }
+          echo "account=$ACCOUNT" >> "$GITHUB_OUTPUT"
+
+          NS=$(api "$CF/accounts/$ACCOUNT/storage/kv/namespaces?per_page=100" \
+            | jq -r '.result[] | select(.title == "eightytwenty-health") | .id' | head -1)
+          if [ -z "$NS" ]; then
+            NS=$(api -X POST "$CF/accounts/$ACCOUNT/storage/kv/namespaces" -d '{"title":"eightytwenty-health"}' | jq -r '.result.id')
+            echo "Made the KV namespace."
+          fi
+          sed -i "s/KV_NAMESPACE_ID/$NS/" wrangler.toml
+          echo "namespace=$NS" >> "$GITHUB_OUTPUT"
+
+          SUB=$(curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$CF/accounts/$ACCOUNT/workers/subdomain" \
+            | jq -r '.result.subdomain // empty')
+          if [ -z "$SUB" ]; then
+            SUB="eightytwenty-$(openssl rand -hex 3)"
+            api -X PUT "$CF/accounts/$ACCOUNT/workers/subdomain" -d "{\"subdomain\":\"$SUB\"}" > /dev/null
+            echo "Registered the workers.dev subdomain $SUB."
+          fi
+          echo "host=eightytwenty-health.$SUB.workers.dev" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy
+        if: steps.token.outputs.ready == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ steps.cf.outputs.account }}
+        run: npx --yes wrangler@4.160.1 deploy
+
+      - name: Reset the registered app
+        if: steps.token.outputs.ready == 'true' && inputs.reset
+        run: |
+          set -euo pipefail
+          curl -fsS -X DELETE -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$CF/accounts/${{ steps.cf.outputs.account }}/storage/kv/namespaces/${{ steps.cf.outputs.namespace }}/values/auth" > /dev/null
+          echo "::notice title=Reset::The next upload from the app registers it again."
+
+      - name: Check it answers
+        if: steps.token.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          URL="https://${{ steps.cf.outputs.host }}"
+          # A brand-new workers.dev subdomain can take a minute to resolve.
+          for i in 1 2 3 4 5 6; do
+            if curl -fsS "$URL/" | grep -q "80/20 Health"; then
+              echo "::notice title=Health server is up::$URL"
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "::warning title=Deployed but not answering yet::$URL (a new subdomain can take a few minutes)"

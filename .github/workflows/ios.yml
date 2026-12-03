@@ -10,6 +10,8 @@
 #   SENTRY_DSN                              optional; Sentry project DSN, sends app logs to sentry.io
 #   SENTRY_AUTH_TOKEN                       optional; Sentry organization auth token, uploads dSYMs so
 #                                           crashes and hangs show function names and lines
+#   CLOUDFLARE_API_TOKEN                    optional; the claude.ai connector's token (health-server.yml).
+#                                           Used here only to look up the server's address for the app.
 name: iOS
 
 on:
@@ -35,6 +37,7 @@ jobs:
       OURA_CLIENT_ID: ${{ secrets.OURA_CLIENT_ID }}
       OURA_CLIENT_SECRET: ${{ secrets.OURA_CLIENT_SECRET }}
       SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
     steps:
       - uses: actions/checkout@v5
 
@@ -133,11 +136,26 @@ jobs:
           KEY_PATH="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
           printf '%s\n' "$ASC_KEY_P8" > "$KEY_PATH"
 
+          # The claude.ai connector's address, if it's set up. Never fails the build: without
+          # it the app just doesn't upload.
+          HEALTH_SERVER_HOST=""
+          if [ -n "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            CF_ACCOUNT=$(curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "https://api.cloudflare.com/client/v4/accounts?per_page=5" | jq -r '.result[0].id // empty' || true)
+            if [ -n "$CF_ACCOUNT" ]; then
+              CF_SUB=$(curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+                "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/workers/subdomain" | jq -r '.result.subdomain // empty' || true)
+              [ -n "$CF_SUB" ] && HEALTH_SERVER_HOST="eightytwenty-health.$CF_SUB.workers.dev"
+            fi
+            echo "Health server: ${HEALTH_SERVER_HOST:-not found}"
+          fi
+
           cat > Config/Secrets.xcconfig <<EOF
           DEVELOPMENT_TEAM = $APPLE_TEAM_ID
           OURA_CLIENT_ID = $OURA_CLIENT_ID
           OURA_CLIENT_SECRET = $OURA_CLIENT_SECRET
           SENTRY_DSN = ${SENTRY_DSN#https://}
+          HEALTH_SERVER_HOST = $HEALTH_SERVER_HOST
           EOF
 
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF

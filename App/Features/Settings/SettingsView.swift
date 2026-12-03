@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import SwiftData
 import AuthenticationServices
 import UniformTypeIdentifiers
@@ -28,11 +29,14 @@ struct SettingsView: View {
     @State private var latestBackupURL: URL?
     @State private var importing = false
     @State private var message: String?
+    @State private var copiedLink = false
+    @State private var confirmingNewLink = false
 
     var body: some View {
         Form {
             ouraSection
             healthSection
+            connectorSection
             ClaudeKeySection()
             ElevenLabsSection()
             coachSection
@@ -161,6 +165,54 @@ struct SettingsView: View {
                 + (model.healthAsked == true ? " To change what 80/20 can read or write: Health app > your profile picture > Apps > 80/20." : ""))
         }
         .task { await model.refreshHealthStatus() }
+    }
+
+    // MARK: Claude.ai connector
+
+    private var connectorSection: some View {
+        let server = model.healthServer
+        return Section {
+            if !server.isConfigured {
+                Text("Not set up yet").foregroundStyle(.secondary)
+            } else {
+                if let url = server.connectorURL {
+                    Button(copiedLink ? "Copied" : "Copy the link for claude.ai") {
+                        UIPasteboard.general.string = url.absoluteString
+                        copiedLink = true
+                    }
+                }
+                LabeledContent("Last sent") {
+                    if server.isUploading {
+                        ProgressView()
+                    } else {
+                        Text(server.lastUploadAt.map { $0.formatted(.relative(presentation: .named)) } ?? "Not yet")
+                    }
+                }
+                if let error = server.lastError {
+                    Text(error).font(.footnote).foregroundStyle(.red)
+                }
+                Button("Send now") {
+                    Task { await model.uploadHealth(force: true) }
+                }
+                .disabled(server.isUploading)
+                if server.connectorURL != nil {
+                    Button("Make a new link", role: .destructive) { confirmingNewLink = true }
+                        .confirmationDialog("The old link stops working. Paste the new one into claude.ai.",
+                                            isPresented: $confirmingNewLink, titleVisibility: .visible) {
+                            Button("Make a new link", role: .destructive) {
+                                copiedLink = false
+                                Task { await model.replaceConnectorLink() }
+                            }
+                        }
+                }
+            }
+        } header: {
+            Text("Claude.ai connector")
+        } footer: {
+            Text(server.isConfigured
+                 ? "Lets Claude on claude.ai read your workouts, steps, exercise minutes, active calories, weight, and Oura sleep and readiness. Sent every time the app syncs. In claude.ai: Settings > Connectors > Add custom connector, then paste the link. Anyone with the link can read these numbers, so keep it to yourself."
+                 : "Lets Claude on claude.ai read your Apple Health workouts, steps and weight. Needs the Cloudflare token in the GitHub repo's secrets; see server/README.md.")
+        }
     }
 
     // MARK: Coach

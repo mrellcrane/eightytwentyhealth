@@ -1,0 +1,9 @@
+# Deployed by .github/workflows/health-server.yml, which fills in the KV namespace id.
+name = "eightytwenty-health"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[[kv_namespaces]]
+binding = "HEALTH"
+id = "KV_NAMESPACE_ID"

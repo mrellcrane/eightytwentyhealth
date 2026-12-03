@@ -35,6 +35,8 @@ final class AppModel {
     private(set) var healthAsked: Bool?
     /// Running workouts from Apple Health over the last 120 days. Refreshed on foreground.
     private(set) var healthRuns: [HealthKitRun] = []
+    /// Sends your Health numbers to the claude.ai connector, when it's set up.
+    let healthServer = HealthServerService()
     /// Every kind of workout in Apple Health over the last 30 days, for the coach.
     private(set) var healthWorkouts: [WorkoutSummary] = []
     /// The run or walk saved when you last finished recording, for Discard and the run/walk picker.
@@ -73,6 +75,7 @@ final class AppModel {
         await sync.syncIfStale(context: context)
         await refreshRuns()
         await refreshWorkouts()
+        await uploadHealth()
         markMorningBriefSeenIfLooking()
         await backup.backupIfDue(context: context)
         BackgroundRefresh.schedule()
@@ -80,6 +83,7 @@ final class AppModel {
 
     func backgroundRefresh() async {
         await sync.sync(context: context)
+        await uploadHealth()
         await backup.backupIfDue(context: context)
         if await sendMorningBriefIfReady() {
             BackgroundRefresh.schedule()
@@ -119,6 +123,31 @@ final class AppModel {
         let start = Calendar.current.date(byAdding: .day, value: -30, to: end) ?? end
         healthWorkouts = await healthKit.workouts(from: start, to: end)
         Log.health.info("Workouts from Health: \(healthWorkouts.count)")
+    }
+
+    /// Sends the last 120 days to the claude.ai connector, at most every 15 minutes unless forced.
+    func uploadHealth(force: Bool = false) async {
+        guard healthServer.isDue(force: force) else { return }
+        let end = Date.now
+        let start = Calendar.current.date(byAdding: .day, value: -HealthExport.historyDays, to: end) ?? end
+        let workouts = await healthKit.workouts(from: start, to: end)
+        // A background launch hasn't read runs yet.
+        if healthRuns.isEmpty { await refreshRuns() }
+        let activities = ((try? context.fetch(FetchDescriptor<ActivityLog>())) ?? []).filter { $0.deletedAt == nil }
+        let export = HealthExport(
+            now: end,
+            timeZone: .current,
+            usesMiles: UserDefaults.standard.object(forKey: PrefKey.usesMiles) as? Bool ?? Units.defaultUsesMiles,
+            sensors: barsInput().sensors,
+            workouts: workouts,
+            runs: TrainingInput(healthRuns: healthRuns, activities: activities).runs
+        )
+        await healthServer.upload(export)
+    }
+
+    func replaceConnectorLink() async {
+        healthServer.replaceLink()
+        await uploadHealth(force: true)
     }
 
     /// A run Apple Health doesn't have: a Strava screenshot, treadmill miles.
