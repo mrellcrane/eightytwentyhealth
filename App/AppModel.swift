@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SwiftData
 import EightyTwentyCore
 
@@ -67,6 +68,12 @@ final class AppModel {
     // MARK: Lifecycle
 
     func onForeground() async {
+        // The app has died twice coming back to it at the end of a run; this says how big
+        // the recording was and how much memory was left when it did.
+        if runRecorder.state == .running || runRecorder.state == .paused {
+            let megabytes = os_proc_available_memory() / 1_048_576
+            Log.app.info("Back in the app mid-\(runRecorder.activity.rawValue): \(runRecorder.tracker.fixCount) fixes, \(megabytes) MB free")
+        }
         await recoverRecording()
         // A nap whose alarm rang while the app was in the background or closed.
         nap.logIfOver(using: self)
@@ -381,7 +388,7 @@ final class AppModel {
                 distances: tracker.distanceSamples,
                 kilograms: Units.bodyKilograms,
                 // Stops too, so Health's duration is moving time, like the log's.
-                pauses: (tracker.pauses + tracker.stops).sorted { $0.start < $1.start },
+                pauses: PauseInterval.merged(tracker.pauses + tracker.stops),
                 route: recorder.routeLocations
             )
             save()

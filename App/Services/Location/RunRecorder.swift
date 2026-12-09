@@ -153,6 +153,7 @@ final class RunRecorder {
     /// whether there was one.
     func restore() -> Bool {
         guard tracker.state == .idle else { return false }
+        let began = Date.now
         let entries = journal.read()
         guard let recording = RunJournal.recover(entries, now: .now) else {
             journal.clear()
@@ -172,7 +173,8 @@ final class RunRecorder {
         let last = recording.lastWritten
         let closing: RunJournal.Entry = tracker.state == .paused ? .pause(last) : .finish(last)
         journal.replace(with: entries + [closing])
-        Log.app.info("Recovered a \(activity.rawValue) the app closed in the middle of: \(tracker.state == .paused ? "paused" : "finished")")
+        let ms = Int(Date.now.timeIntervalSince(began) * 1000)
+        Log.app.info("Recovered a \(activity.rawValue) the app closed in the middle of: \(tracker.state == .paused ? "paused" : "finished"), \(entries.count) entries in \(ms) ms")
         return true
     }
 

@@ -42,6 +42,27 @@ public struct RoutePoint: Codable, Equatable, Sendable {
 public struct PauseInterval: Equatable, Sendable {
     public let start: Date
     public let end: Date
+
+    public init(start: Date, end: Date) {
+        self.start = start
+        self.end = end
+    }
+
+    /// Pauses and stops as Apple Health takes them: in order, none overlapping or touching,
+    /// none empty. A stop ends the moment you pause, so the two touch; written as they are,
+    /// Health gets "resume" and "pause" at the same instant, may read them the other way
+    /// round, and refuses the whole workout ("Consecutive pause events").
+    public static func merged(_ intervals: [PauseInterval]) -> [PauseInterval] {
+        var result: [PauseInterval] = []
+        for interval in intervals.sorted(by: { $0.start < $1.start }) where interval.end > interval.start {
+            if let last = result.last, interval.start <= last.end {
+                result[result.count - 1] = PauseInterval(start: last.start, end: max(last.end, interval.end))
+            } else {
+                result.append(interval)
+            }
+        }
+        return result
+    }
 }
 
 /// Distance covered between two times, all of it moving.
