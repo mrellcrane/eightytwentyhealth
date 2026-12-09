@@ -219,5 +219,5 @@ jobs:
           fi
           DSYMS="$RUNNER_TEMP/EightyTwenty.xcarchive/dSYMs"
           ls "$DSYMS"
-          brew install getsentry/tools/sentry-cli
-          sentry-cli debug-files upload --include-sources "$DSYMS"
+          # From npm: Homebrew now refuses the tap's old formula name until it's trusted by hand.
+          npx --yes @sentry/cli debug-files upload --include-sources "$DSYMS"
