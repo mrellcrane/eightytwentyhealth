@@ -12,6 +12,7 @@ struct ActivityDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage(PrefKey.usesMiles) private var usesMiles = Units.defaultUsesMiles
     @State private var confirmDelete = false
+    @State private var sendingToHealth = false
     /// From the workout in Apple Health; nil until read, empty if there's nothing to cut up.
     @State private var splits: [DistanceSplit]?
     /// Decoded once, not on every redraw.
@@ -91,6 +92,22 @@ struct ActivityDetailView: View {
                 LabeledContent("From", value: source)
                 if let note = log.note, !note.isEmpty, note != log.displayTitle {
                     Text(note)
+                }
+            }
+
+            if isRunOrWalk, log.healthKitUUID == nil, log.source == ActivitySource.runRecorder.rawValue,
+               seconds != nil, meters != nil {
+                Section {
+                    Button("Send to Apple Health", systemImage: "heart.text.square") {
+                        sendingToHealth = true
+                        Task {
+                            await model.sendToHealth(log)
+                            sendingToHealth = false
+                        }
+                    }
+                    .disabled(sendingToHealth)
+                } footer: {
+                    Text("This one never made it to Apple Health. It goes with its distance, time and route, but no splits or pauses.")
                 }
             }
 

@@ -455,6 +455,25 @@ final class AppModel {
         }
     }
 
+    /// A recorded run or walk that's in the log but not in Apple Health (Health refused it,
+    /// or it wasn't allowed yet): sent now, roughly, since the recording itself is gone.
+    func sendToHealth(_ log: ActivityLog) async {
+        guard log.healthKitUUID == nil, let kind = log.activityKind, kind == .run || kind == .walk,
+              let minutes = log.minutes, minutes > 0, let meters = log.distanceMeters, meters > 0 else { return }
+        let route = log.routePolyline.flatMap(Polyline.decode) ?? []
+        do {
+            log.healthKitUUID = try await healthKit.saveLoggedWorkout(
+                kind, start: log.timestamp, seconds: minutes * 60, meters: meters, kilograms: Units.bodyKilograms,
+                route: Polyline.timed(route, from: log.timestamp, to: log.timestamp.addingTimeInterval(minutes * 60)))
+            save()
+            Log.health.info("Logged \(kind.rawValue) sent to Apple Health afterwards, \(route.count) route points")
+        } catch {
+            notice = "Couldn't send it to Apple Health (\(error.localizedDescription))."
+            Log.health.warning("Logged \(kind.rawValue) not sent to Apple Health: \(error.localizedDescription)")
+        }
+        await refreshRuns()
+    }
+
     /// Turns a logged run into a walk, or a walk into a run: here, and in Apple Health,
     /// where it's saved again as the other kind (a workout's type can't be edited).
     func change(_ log: ActivityLog, to kind: ActivityKind) async {

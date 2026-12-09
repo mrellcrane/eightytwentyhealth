@@ -317,6 +317,21 @@ final class HealthKitService {
                                      route: route)?.uuid
     }
 
+    /// A run or walk from the log that never reached Health (its recording is gone): one
+    /// distance sample over its moving time, no pauses, and the saved route line timed as
+    /// if at one pace. Splits can't be worked out from it, so none are shown for it.
+    func saveLoggedWorkout(_ kind: ActivityKind, start: Date, seconds: Double, meters: Double, kilograms: Double?,
+                           route: [RoutePoint]) async throws -> UUID? {
+        let end = start.addingTimeInterval(seconds)
+        let locations = route.map {
+            CLLocation(coordinate: CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude),
+                       altitude: 0, horizontalAccuracy: 10, verticalAccuracy: -1, timestamp: $0.timestamp)
+        }
+        return try await saveWorkout(kind, start: start, end: end,
+                                     distances: [DistanceSample(start: start, end: end, meters: meters)],
+                                     kilograms: kilograms, events: [], route: locations)?.uuid
+    }
+
     /// Saves a recorded workout again as `kind` (run or walk), with the same times, distance
     /// samples, pauses and route, then deletes the original and the distance, calories and route
     /// saved with it. Calories are worked out again, since a walk burns less than a run.

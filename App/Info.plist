@@ -38,6 +38,9 @@
 	<key>OuraClientSecret</key>
 	<string>$(OURA_CLIENT_SECRET)</string>
 	<!-- Sentry DSN (scheme stripped), from Config/Secrets.xcconfig or the SENTRY_DSN CI secret -->
+	<!-- When it was built, seconds since 1970; set by CI, shown on Today -->
+	<key>BuildTime</key>
+	<string>$(BUILD_TIME)</string>
 	<key>SentryDSN</key>
 	<string>$(SENTRY_DSN)</string>
 	<!-- The claude.ai connector's host, from HEALTH_SERVER_HOST (CI looks it up on Cloudflare) -->

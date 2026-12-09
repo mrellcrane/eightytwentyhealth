@@ -33,6 +33,10 @@ struct TodayView: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                Text(BuildInfo.summary)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
                 Button { showingPhysical = true } label: { HealthBarView(display: physical) }
                     .buttonStyle(.plain)
                 NavigationLink { MentalView() } label: { HealthBarView(display: mental) }

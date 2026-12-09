@@ -9,6 +9,8 @@ OURA_CLIENT_SECRET =
 SENTRY_DSN =
 // The claude.ai connector, without https (see server/). Empty: the app doesn't upload.
 HEALTH_SERVER_HOST =
+// When it was built, in seconds since 1970 (CI sets it). Empty: the app shows no build time.
+BUILD_TIME =
 
 // Full setup: HealthKit + iCloud (needs a paid Apple Developer account).
 // Without one, set this to App/EightyTwenty-NoCloud.entitlements in Secrets.xcconfig.

@@ -34,6 +34,23 @@ public enum Polyline {
         return result
     }
 
+    /// A saved route with times put back, for a run sent to Apple Health after its
+    /// recording was gone: each point timed as if you'd held one pace from `start` to `end`.
+    /// The line is kept; only the times are a guess.
+    public static func timed(_ coordinates: [(latitude: Double, longitude: Double)], from start: Date, to end: Date) -> [RoutePoint] {
+        let points = coordinates.map { RoutePoint(latitude: $0.latitude, longitude: $0.longitude, timestamp: start) }
+        guard points.count > 1 else { return points }
+        var along = [0.0]
+        for (a, b) in zip(points, points.dropFirst()) { along.append(along[along.count - 1] + a.distance(to: b)) }
+        let total = along[along.count - 1]
+        let seconds = max(end.timeIntervalSince(start), 0)
+        return points.indices.map { i in
+            let share = total > 0 ? along[i] / total : Double(i) / Double(points.count - 1)
+            return RoutePoint(latitude: points[i].latitude, longitude: points[i].longitude,
+                              timestamp: start.addingTimeInterval(seconds * share))
+        }
+    }
+
     private static func encodeValue(_ value: Int, into result: inout String) {
         var v = value < 0 ? ~(value << 1) : (value << 1)
         while v >= 0x20 {

@@ -200,6 +200,26 @@ final class PolylineTests: XCTestCase {
         }
     }
 
+    func testTimedSpreadsTheTimeByDistance() {
+        let start = Date(timeIntervalSince1970: 1_792_000_000)
+        let end = start.addingTimeInterval(900)
+        // 100 m north, then 200 m further north: a third of the way at a third of the time.
+        let points: [(latitude: Double, longitude: Double)] = [(34.0, -118.0), (34.0 + 100 / 111_195, -118.0), (34.0 + 300 / 111_195, -118.0)]
+        let timed = Polyline.timed(points, from: start, to: end)
+        XCTAssertEqual(timed.map(\.latitude), points.map(\.latitude))
+        XCTAssertEqual(timed[0].timestamp, start)
+        XCTAssertEqual(timed[1].timestamp.timeIntervalSince(start), 300, accuracy: 1)
+        XCTAssertEqual(timed[2].timestamp, end)
+    }
+
+    func testTimedStandingStillSpreadsEvenly() {
+        let start = Date(timeIntervalSince1970: 1_792_000_000)
+        let points: [(latitude: Double, longitude: Double)] = Array(repeating: (34.0, -118.0), count: 3)
+        let timed = Polyline.timed(points, from: start, to: start.addingTimeInterval(60))
+        XCTAssertEqual(timed.map { $0.timestamp.timeIntervalSince(start) }, [0, 30, 60])
+        XCTAssertEqual(Polyline.timed([], from: start, to: start).count, 0)
+    }
+
     func testRejectsGarbage() {
         XCTAssertNil(Polyline.decode("_p~iF~ps|U_"))
         XCTAssertEqual(Polyline.decode("")?.count, 0)

@@ -186,6 +186,7 @@ jobs:
                 -destination 'generic/platform=iOS' \
                 -archivePath "$RUNNER_TEMP/EightyTwenty.xcarchive" \
                 CURRENT_PROJECT_VERSION=$BUILD_NUMBER \
+                BUILD_TIME=$(date +%s) \
                 "${AUTH[@]}" > archive.log 2>&1; then
             grep -E "error" archive.log | sort -u || true
             tail -40 archive.log
